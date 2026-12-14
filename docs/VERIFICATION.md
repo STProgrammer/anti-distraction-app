@@ -1,5 +1,15 @@
 # Verification record
 
+## Versions 1.1.0 and 1.1.1 — 11 December 2026
+
+All 19 JVM tests passed. On the Galaxy A36 running Android 17, 11 UI and storage tests and five service scenarios passed using an isolated database. Two consecutive one-minute reminders verified that Yes resumed the session and No returned Home.
+
+Version 1.1.1 addresses a brief repeat prompt during the Samsung Home animation. Its release build and lint passed. The signed release was installed over the existing app, Usage Access was allowed, the accessibility service was connected, and opening YouTube showed a warning that dismissed with Back. In the repeat integration run, the process-recovery test timed out waiting for a prompt. The second timed-reminder run was stopped at the owner's request.
+
+For the new flow, open a monitored app, try selecting an answer during the countdown, then choose one after it expires. For a shorter device check, set the reminder interval to one minute. Verify the reminder shows the chosen answer, Yes starts another full interval, and No returns Home. In the probe suite, pass the instrumentation argument `intervalMinutes=1` when using that setting.
+
+## Version 1.0.0
+
 Device: connected Samsung Galaxy A36, model **SM-A366B**, Android **16 / API 36**. Checks performed on 25 October 2026. One UI 8.5 is the user's supplied firmware description; Android/model were also checked through ADB.
 
 ## Automated checks

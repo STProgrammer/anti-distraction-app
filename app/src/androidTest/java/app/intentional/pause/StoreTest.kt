@@ -18,7 +18,10 @@ class StoreTest {
     @Before fun prepare() { context.deleteDatabase(name); store = Store(context, name) }
     @After fun finish() { store.close(); context.deleteDatabase(name) }
     @Test fun settingsAndAnswerOrderSurviveReopening() {
-        store.update { it.copy(enabled = false, timer = false, timerOffset = 45, answers = it.answers.reversed(), apps = it.apps.drop(2)) }
+        store.update { it.copy(enabled = false, timer = false, timerOffset = 45, answers = it.answers.reversed(), apps = it.apps.drop(2),
+            warnings = it.warnings.copy(countdownSeconds = 12, initialText = "Take a breath.", reminders = false, intervalMinutes = 17,
+                reminderText = "[your choice]?", initialHeadline = "Pause", reminderHeadline = "Still here?",
+                initialStyles = "1111", reminderStyles = "4444444444444")) }
         val expected = store.prefs.value
         store.close(); store = Store(context, name)
         assertEquals(expected, store.prefs.value)
@@ -26,6 +29,16 @@ class StoreTest {
     @Test fun cannotSaveAnEmptyAnswerList() {
         assertThrows(IllegalArgumentException::class.java) { store.update { it.copy(answers = emptyList()) } }
         assertEquals(5, store.prefs.value.answers.size)
+    }
+    @Test fun upgradingFromOriginalPreferencesAddsWarningDefaults() {
+        val original = """{"enabled":true,"timer":false,"offset":22,"onboarded":true,"apps":[{"pkg":"reader","label":"Reader"}],"answers":[{"id":"news","label":"Read the news"}]}"""
+        store.writableDatabase.execSQL("INSERT INTO preferences(id,value) VALUES(1,?)", arrayOf(original))
+        store.close(); store = Store(context, name)
+        val prefs = store.prefs.value
+        assertEquals(app.intentional.pause.core.WarningOptions(), prefs.warnings)
+        assertFalse(prefs.timer)
+        assertEquals("reader", prefs.apps.single().pkg)
+        assertEquals("Read the news", prefs.answers.single().label)
     }
     @Test fun recoveryIsAtomicAndIdempotentAcrossMidnight() {
         val zone = ZoneId.systemDefault()

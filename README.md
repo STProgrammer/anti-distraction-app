@@ -4,7 +4,7 @@ A native, offline Android companion for intentional social media use. Kotlin, Je
 
 ## Use
 
-Install `dist/Intent-1.0.0.apk`, open Intent, and follow its three-step setup. Allow installation from the specific file manager opening the APK if Android asks. Android's restricted-settings protections remain in force.
+Install `dist/Intent-1.2.0.apk` over your existing installation to keep your history. For a first installation, open Intent and follow its three-step setup. Allow installation from the specific file manager opening the APK if Android asks.
 
 1. Allow **Usage Access** for Intent.
 2. Enable **Settings → Accessibility → Installed apps → Intent**. If Android blocks this, open Intent's App info and use **Allow restricted settings** only if Android offers it and you trust the APK, then return to Accessibility. An organization policy may prevent this.
@@ -16,7 +16,9 @@ No account, internet, notification, separate overlay, storage, location, microph
 ## Behavior
 
 - Nine default social apps; installed launcher apps are searchable by actual package and label, with their icons. Missing defaults remain manageable and take effect if installed later.
-- Each monitored app needs a single intention on a new session. Other requires no text. There are no limits, lockouts, or additional prompts within an uninterrupted session.
+- Opening a monitored app starts a five-second pause. The warning stays in its own reading area while the answers scroll separately. Choose a reason and press Continue, or leave immediately.
+- After five minutes of active use, a reminder asks whether you are still using the app for that reason. Yes resumes the session and starts a fresh interval. No returns to Home. Answering a warning or reminder adds no usage time.
+- In **Settings → Warnings & Reminders**, edit the headline and format the body of either message, restore its default, set the countdown (0–120 seconds) or interval (1–180 minutes), or turn reminders off. In a reminder, `[your choice]` inserts the selected answer and `[app]` inserts the app name.
 - Home, Back, and the Leave button exit a warning safely. Keyboards and duplicate events preserve approval. System interruptions pause counting; returning to the same app resumes it. Locking ends the session.
 - A compact, non-touchable timer shows the combined daily total. Its vertical position is adjustable; it follows system insets and orientation.
 - Daily totals, 7/30-day charts, app selections, and editable/reorderable answers remain local and survive updates/reboots. At least one nonblank answer is required.

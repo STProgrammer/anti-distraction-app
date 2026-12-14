@@ -20,7 +20,7 @@ import java.time.LocalDate
 class MonitorService : AccessibilityService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val store get() = (application as IntentApp).store
-    private val machine = SessionMachine()
+    private val machine = SessionMachine(SystemClock::elapsedRealtime)
     private lateinit var overlays: Overlays
     private lateinit var usage: UsageSource
     private var lastQuery = 0L
@@ -28,6 +28,8 @@ class MonitorService : AccessibilityService() {
     private val windowPackages = mutableMapOf<Int, String>()
     private var lastAccessibilityAt = 0L
     private var lastForeground: String? = null
+    private var departingApp: String? = null
+    private var homeTransitionUntil = 0L
     private var ready = false
     private var overlayError: String? = null
     private var keyboards = emptySet<String>()
@@ -47,7 +49,8 @@ class MonitorService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         if (ready) return
-        overlays = Overlays(this, ::leaveToHome, ::approve)
+        overlays = Overlays(this, ::leaveToHome, ::approve, ::resumeReminder)
+        machine.configure(store.prefs.value.warnings)
         usage = UsageSource(this)
         usage.recover(store)
         keyboards = getSystemService(InputMethodManager::class.java).inputMethodList.map { it.packageName }.toSet()
@@ -66,13 +69,15 @@ class MonitorService : AccessibilityService() {
                     (it.type == UsageEvents.Event.ACTIVITY_PAUSED && it.pkg == resumed.pkg ||
                      it.type in setOf(UsageEvents.Event.SCREEN_NON_INTERACTIVE, UsageEvents.Event.KEYGUARD_SHOWN, UsageEvents.Event.DEVICE_SHUTDOWN)) }) {
                 lastForeground = resumed.pkg
-                transition { machine.foreground(resumed.pkg, monitored(resumed.pkg)) }
+                foreground(resumed.pkg)
             }
         }
         scope.launch {
             store.prefs.collect { prefs ->
-                if (!prefs.enabled || prefs.apps.none { it.pkg == machine.app && it.enabled }) transition { machine.leave() }
-                else render()
+                transition {
+                    if (!prefs.enabled || prefs.apps.none { it.pkg == machine.app && it.enabled }) machine.leave()
+                    machine.configure(prefs.warnings)
+                }
             }
         }
         scope.launch {
@@ -81,8 +86,8 @@ class MonitorService : AccessibilityService() {
                 if (SystemClock.elapsedRealtime() - checkpointAt >= 5000) {
                     store.checkpoint(); checkpointAt = SystemClock.elapsedRealtime()
                 }
-                render()
-                delay(if (machine.app != null) 750 else 3000)
+                transition()
+                delay(minOf(if (machine.app != null) 750L else 3000L, machine.remainingActiveMillis() ?: Long.MAX_VALUE).coerceAtLeast(1L))
             }
         }
     }
@@ -109,7 +114,7 @@ class MonitorService : AccessibilityService() {
         }
         if (packageManager.getLaunchIntentForPackage(pkg) == null && pkg != packageName) return
         lastForeground = pkg
-        transition { machine.foreground(pkg, monitored(pkg)) }
+        foreground(pkg)
         readWindowFocus()
     }
 
@@ -129,14 +134,21 @@ class MonitorService : AccessibilityService() {
         }?.also { windowPackages[focused.id] = it } ?: return
         if (pkg in keyboards) return
         if (transient(pkg)) { transition { machine.interrupt() }; return }
-        if (pkg == packageName && machine.prompting) return
+        if (pkg == packageName && (machine.prompting || machine.reminding)) return
         lastForeground = pkg
-        transition { machine.foreground(pkg, monitored(pkg)) }
+        foreground(pkg)
         val ids = visible.map { it.id }.toSet()
         windowPackages.keys.retainAll(ids)
     }
 
     private fun monitored(pkg: String) = pkg != packageName && store.prefs.value.apps.any { it.pkg == pkg && it.enabled }
+
+    private fun foreground(pkg: String) {
+        // Removing an overlay briefly returns focus to the outgoing app during Samsung's Home animation.
+        if (pkg == departingApp && SystemClock.elapsedRealtime() < homeTransitionUntil) return
+        departingApp = null
+        transition { machine.foreground(pkg, monitored(pkg)) }
+    }
 
     private fun reconcile() {
         val now = System.currentTimeMillis()
@@ -150,9 +162,9 @@ class MonitorService : AccessibilityService() {
                 UsageEvents.Event.ACTIVITY_RESUMED -> {
                     if (event.pkg in keyboards || transient(event.pkg)) return@forEach
                     lastForeground = event.pkg
-                    transition { machine.foreground(event.pkg, monitored(event.pkg)) }
+                    foreground(event.pkg)
                 }
-                UsageEvents.Event.ACTIVITY_PAUSED -> if (event.pkg == machine.app && !machine.prompting) {
+                UsageEvents.Event.ACTIVITY_PAUSED -> if (event.pkg == machine.app && machine.counting) {
                     transition { machine.interrupt() }
                 }
                 UsageEvents.Event.SCREEN_NON_INTERACTIVE, UsageEvents.Event.KEYGUARD_SHOWN -> transition { machine.leave() }
@@ -161,25 +173,36 @@ class MonitorService : AccessibilityService() {
         readWindowFocus()
     }
 
-    private fun transition(action: () -> Unit) {
+    private fun transition(action: () -> Unit = {}) {
         val wasCounting = machine.counting
         val old = machine.app
         action()
+        if (machine.counting) machine.checkReminder()
         if (wasCounting && (!machine.counting || old != machine.app)) store.stop()
         if (machine.counting && (!wasCounting || old != machine.app)) store.start(machine.app!!)
         render()
     }
 
     private fun approve(answer: String) {
-        if (!allowed() || store.prefs.value.answers.none { it.id == answer }) return
-        transition { machine.approve() }
+        if (!allowed()) { transition { machine.leave() }; return }
+        val choice = store.prefs.value.answers.firstOrNull { it.id == answer } ?: return
+        transition { machine.approve(choice.label) }
+    }
+
+    private fun resumeReminder() {
+        if (!allowed()) { transition { machine.leave() }; return }
+        transition { machine.continueReminder() }
     }
 
     private fun leaveToHome() {
-        transition { machine.leave() }
+        val outgoing = machine.app
+        if (performGlobalAction(GLOBAL_ACTION_HOME)) {
+            departingApp = outgoing
+            homeTransitionUntil = SystemClock.elapsedRealtime() + 1200
+        }
         lastForeground = null
         lastAccessibilityAt = System.currentTimeMillis()
-        performGlobalAction(GLOBAL_ACTION_HOME)
+        transition { machine.leave() }
     }
 
     private fun render() {
@@ -193,7 +216,14 @@ class MonitorService : AccessibilityService() {
             val prefs = store.prefs.value
             when {
                 !prefs.enabled || !permission || !usable() -> overlays.hide()
-                machine.prompting -> overlays.warning(machine.app!!, prefs.apps.firstOrNull { it.pkg == machine.app }?.label ?: "this app", prefs.answers)
+                machine.prompting || machine.reminding -> {
+                    val pkg = requireNotNull(machine.app)
+                    val label = prefs.apps.firstOrNull { it.pkg == pkg }?.label ?: pkg
+                    val options = prefs.warnings
+                    if (machine.reminding) overlays.reminder(pkg, label, options.reminderHeadline,
+                        options.reminderBody, requireNotNull(machine.reason))
+                    else overlays.warning(pkg, label, prefs.answers, options.initialHeadline, options.initialBody, machine.unlockAt)
+                }
                 machine.counting && prefs.timer -> overlays.timer("Today's usage: ${UsageMath.clock(store.days(1)[LocalDate.now()] ?: 0)}", prefs.timerOffset)
                 else -> overlays.hide()
             }

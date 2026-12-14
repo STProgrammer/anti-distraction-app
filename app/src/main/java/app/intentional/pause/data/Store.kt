@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.SystemClock
+import app.intentional.pause.core.WarningOptions
 import app.intentional.pause.core.UsageMath
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +24,7 @@ data class Preferences(
     val onboarded: Boolean = false,
     val apps: List<TrackedApp> = defaults,
     val answers: List<Answer> = defaultAnswers,
+    val warnings: WarningOptions = WarningOptions(),
 ) {
     companion object {
         val defaults = listOf(
@@ -74,6 +76,11 @@ class Store(context: Context, name: String = "intent.db") : SQLiteOpenHelper(con
         require(next.answers.map { it.id }.distinct().size == next.answers.size)
         val json = JSONObject().put("enabled", next.enabled).put("timer", next.timer)
             .put("offset", next.timerOffset).put("onboarded", next.onboarded)
+            .put("countdownSeconds", next.warnings.countdownSeconds).put("initialText", next.warnings.initialText)
+            .put("reminders", next.warnings.reminders).put("intervalMinutes", next.warnings.intervalMinutes)
+            .put("reminderText", next.warnings.reminderText)
+            .put("initialHeadline", next.warnings.initialHeadline).put("reminderHeadline", next.warnings.reminderHeadline)
+            .put("initialStyles", next.warnings.initialStyles).put("reminderStyles", next.warnings.reminderStyles)
             .put("apps", JSONArray().apply { next.apps.distinctBy { it.pkg }.forEach { put(JSONObject().put("pkg", it.pkg).put("label", it.label).put("enabled", it.enabled)) } })
             .put("answers", JSONArray().apply { next.answers.forEach { put(JSONObject().put("id", it.id).put("label", it.label.trim())) } })
         writableDatabase.insertWithOnConflict("preferences", null, ContentValues().apply { put("id", 1); put("value", json.toString()) }, SQLiteDatabase.CONFLICT_REPLACE)
@@ -93,7 +100,18 @@ class Store(context: Context, name: String = "intent.db") : SQLiteOpenHelper(con
             val answers = json.getJSONArray("answers")
             Preferences(json.optBoolean("enabled", true), json.optBoolean("timer", true), json.optInt("offset", 8), json.optBoolean("onboarded"),
                 List(apps.length()) { val a = apps.getJSONObject(it); TrackedApp(a.getString("pkg"), a.getString("label"), a.optBoolean("enabled", true)) },
-                List(answers.length()) { val a = answers.getJSONObject(it); Answer(a.getString("id"), a.getString("label")) }.ifEmpty { Preferences.defaultAnswers })
+                List(answers.length()) { val a = answers.getJSONObject(it); Answer(a.getString("id"), a.getString("label")) }.ifEmpty { Preferences.defaultAnswers },
+                WarningOptions(
+                    countdownSeconds = json.optInt("countdownSeconds", 5).coerceIn(WarningOptions.COUNTDOWN_RANGE),
+                    initialText = json.optString("initialText").ifBlank { WarningOptions.INITIAL_TEXT },
+                    reminders = json.optBoolean("reminders", true),
+                    intervalMinutes = json.optInt("intervalMinutes", 5).coerceIn(WarningOptions.INTERVAL_RANGE),
+                    reminderText = json.optString("reminderText").ifBlank { WarningOptions.REMINDER_TEXT },
+                    initialHeadline = json.optString("initialHeadline").ifBlank { WarningOptions.INITIAL_HEADLINE },
+                    reminderHeadline = json.optString("reminderHeadline").ifBlank { WarningOptions.REMINDER_HEADLINE },
+                    initialStyles = json.optString("initialStyles"),
+                    reminderStyles = json.optString("reminderStyles"),
+                ))
         }.getOrElse { Preferences() }
     }
 

@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 import app.intentional.pause.data.*
 import app.intentional.pause.monitor.Access
 
-@Composable fun SettingsScreen(prefs: Preferences, store: Store, usage: Boolean, accessibility: Boolean, live: LiveState, onAnswers: () -> Unit, onSetup: () -> Unit) {
+@Composable fun SettingsScreen(prefs: Preferences, store: Store, usage: Boolean, accessibility: Boolean, live: LiveState, onAnswers: () -> Unit, onWarnings: () -> Unit, onSetup: () -> Unit) {
     val context = LocalContext.current
     var offset by remember(prefs.timerOffset) { mutableFloatStateOf(prefs.timerOffset.toFloat()) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -24,6 +24,8 @@ import app.intentional.pause.monitor.Access
             SettingRow(Icons.Outlined.Shield, "Monitoring", if (prefs.enabled) "On for your selected apps" else "Paused across all apps", trailing = {
                 Switch(prefs.enabled, { value -> store.update { it.copy(enabled = value) } }, Modifier.semantics { contentDescription = "Global monitoring" })
             })
+            HorizontalDivider()
+            SettingRow(Icons.Outlined.Notifications, "Warnings & Reminders", "Countdown, messages, and check-ins", onWarnings)
             HorizontalDivider()
             SettingRow(Icons.Outlined.ChatBubbleOutline, "Intention answers", "${prefs.answers.size} choices · edit and reorder", onAnswers)
         }
@@ -55,6 +57,6 @@ import app.intentional.pause.monitor.Access
             Text("A few honest limits", style = MaterialTheme.typography.titleMedium)
             Text("Android reports an app after it opens, so a brief glimpse can appear before the pause. Only the foreground app is counted; background audio and picture-in-picture are excluded once focus leaves. Split-screen follows reported activity transitions. If Android stops the service, prompts cannot run until it reconnects; unrecoverable time is not estimated.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text("INTENT  ·  1.0.0\nA moment of choice, every time.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("INTENT  ·  1.2.0\nA moment of choice, every time.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

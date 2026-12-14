@@ -34,6 +34,7 @@ import java.time.LocalDate
     var accessibility by remember { mutableStateOf(Access.accessibility(context)) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var answers by rememberSaveable { mutableStateOf(false) }
+    var warnings by rememberSaveable { mutableStateOf(false) }
     var setup by rememberSaveable { mutableStateOf(!prefs.onboarded) }
     LaunchedEffect(lifecycle) {
         lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -53,24 +54,25 @@ import java.time.LocalDate
         SetupScreen(usage, accessibility, live.connected, onDone = { store.update { it.copy(onboarded = true) }; setup = false })
         return
     }
-    BackHandler(answers || tab != 0) { if (answers) answers = false else tab = 0 }
+    BackHandler(warnings || answers || tab != 0) { if (warnings) warnings = false else if (answers) answers = false else tab = 0 }
     Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
         NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
             listOf("Today" to Icons.Outlined.SpaceDashboard, "History" to Icons.Outlined.BarChart,
                 "Apps" to Icons.Outlined.Apps, "Settings" to Icons.Outlined.Tune).forEachIndexed { index, item ->
-                NavigationBarItem(selected = tab == index, onClick = { tab = index; answers = false },
+                NavigationBarItem(selected = tab == index, onClick = { tab = index; answers = false; warnings = false },
                     icon = { Icon(item.second, null) }, label = { Text(item.first) })
             }
         }
     }) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
             when {
+                warnings -> WarningSettings(prefs.warnings, { value -> store.update { it.copy(warnings = value) } }, { warnings = false })
                 answers -> AnswersScreen(prefs.answers, store, onBack = { answers = false })
                 tab == 0 -> Dashboard(days, prefs, live, functioning, installed, store.note(),
                     onSetup = { setup = true }, onApps = { tab = 2 }, onHistory = { tab = 1 }, onDismissNote = { store.dismissNote() })
                 tab == 1 -> HistoryScreen(days)
                 tab == 2 -> AppsScreen(prefs, installed, loaded, store)
-                else -> SettingsScreen(prefs, store, usage, accessibility, live, onAnswers = { answers = true }, onSetup = { setup = true })
+                else -> SettingsScreen(prefs, store, usage, accessibility, live, onAnswers = { answers = true }, onWarnings = { warnings = true }, onSetup = { setup = true })
             }
         }
     }

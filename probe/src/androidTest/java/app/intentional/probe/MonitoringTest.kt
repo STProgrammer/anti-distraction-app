@@ -83,12 +83,41 @@ class MonitoringTest {
     private fun prompt() { until("Intention prompt is visible") { automation.windows.any { it.title?.toString() == "Intent intention prompt" } } }
     // Non-touchable windows are intentionally absent from the accessibility tree.
     private fun timer() = shell("dumpsys window windows").contains("Intent daily usage")
-    private fun approve() { tap("To use messenger"); tap("Continue"); until("Prompt dismissed and live timer shown") { node("Why are you opening this app?") == null && timer() } }
+    private fun choose() {
+        until("Countdown finished") { node("Continue") != null }
+        tap("To use messenger")
+        tap("Continue")
+    }
+    private fun approve() { choose(); until("Prompt dismissed and live timer shown") { node("Why are you opening this app?") == null && timer() } }
+
+    // Keep the screen awake. Set the runner's intervalMinutes argument if using a custom interval.
+    @Test fun activeReminderResumesThenReturnsHome() {
+        shell("input keyevent 3")
+        open(first); prompt(); approve()
+        fun waitForReminder() {
+            val minutes = InstrumentationRegistry.getArguments().getString("intervalMinutes", "5").toLong()
+            val end = SystemClock.elapsedRealtime() + minutes * 60_000 + 8000
+            while (SystemClock.elapsedRealtime() < end && node("Check your focus.") == null) Thread.sleep(400)
+            assertNotNull("Full-screen reminder", node("Check your focus."))
+            assertNotNull("Reminder includes chosen reason", findNode { it.text?.contains("To use messenger") == true })
+            assertFalse("Daily timer hidden on reminder", timer())
+        }
+        waitForReminder()
+        tap("Yes")
+        until("Yes resumes the session") { timer() && node("Yes") == null }
+        waitForReminder()
+        tap("No")
+        until("No exits to the launcher") {
+            val launcher = shell("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME").trim().substringAfterLast('\n').substringBefore('/')
+            shell("dumpsys activity activities").lineSequence().any { "mResumedActivity" in it && launcher in it || "topResumedActivity" in it && launcher in it } && !timer()
+        }
+        open(first); prompt(); tap("Leave this app")
+    }
 
     @Test fun promptSwitchKeyboardShadeHomeAndBack() {
         open(first); prompt()
         screenshot("warning")
-        assertFalse("Continue initially disabled", node("Continue")?.parent?.isEnabled ?: true)
+        assertFalse("Cannot continue without a reason", node("Continue")?.parent?.isEnabled == true)
         approve()
         screenshot("timer")
         tap("Keyboard check")
@@ -137,7 +166,7 @@ class MonitoringTest {
         assertFalse("Disabled monitoring hides timer", timer())
         shell("am start -W -n app.intentional.pause/.MainActivity")
         tap("Settings"); toggle("Global monitoring", true); toggle("Live timer visibility", false)
-        open(first); prompt(); tap("To use messenger"); tap("Continue")
+        open(first); prompt(); choose()
         until("Hidden timer leaves app usable") { node("Why are you opening this app?") == null }
         assertFalse("Timer visibility switch applied", timer())
         shell("am start -W -n app.intentional.pause/.MainActivity")
@@ -154,7 +183,7 @@ class MonitoringTest {
                     Thread.sleep(200)
                 }
             }
-            tap("To use messenger"); tap("Continue")
+            choose()
             until("Landscape session starts") { timer() }
             automation.setRotation(UiAutomation.ROTATION_FREEZE_0)
             Thread.sleep(900)

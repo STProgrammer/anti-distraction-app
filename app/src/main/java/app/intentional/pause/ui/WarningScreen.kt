@@ -1,10 +1,12 @@
-﻿package app.intentional.pause.ui
+package app.intentional.pause.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -17,70 +19,109 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.intentional.pause.data.Answer
+import app.intentional.pause.core.WarningOptions
+import app.intentional.pause.core.StyledBody
+import kotlinx.coroutines.delay
 
-@Composable fun WarningScreen(appName: String, answers: List<Answer>, onContinue: (String) -> Unit, onLeave: () -> Unit) {
+private val warningBody = Color(0xFFE4DAD9)
+private val warningLine = Color(0xFF453231)
+
+@Composable fun WarningScreen(
+    appName: String, answers: List<Answer>, text: String, unlockAt: Long,
+    onContinue: (String) -> Unit, onLeave: () -> Unit,
+    headline: String = WarningOptions.INITIAL_HEADLINE, styles: String = "",
+) {
     var selected by remember(appName, answers) { mutableStateOf<String?>(null) }
-    MaterialTheme(colorScheme = darkColorScheme(primary = AlertRed, background = Color.Black, surface = Color.Black)) {
-        BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
-            val wide = maxWidth > 600.dp
-            Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-                if (wide) {
-                    Row(Modifier.weight(1f).padding(top = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-                        Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) { WarningIntro(appName, compact = true) }
-                        Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) { AnswerChoices(answers, selected, { selected = it }, compact = true) }
+    fun remaining() = (unlockAt - SystemClock.elapsedRealtime()).coerceAtLeast(0)
+    val seconds by produceState((remaining() + 999) / 1000, unlockAt) {
+        while (true) {
+            val ms = remaining()
+            value = (ms + 999) / 1000
+            if (ms == 0L) break
+            delay((ms - 1) % 1000 + 1)
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+        val sideBySide = maxWidth > maxHeight && maxWidth >= 530.dp
+        val intro: @Composable (Modifier) -> Unit = { modifier ->
+            Column(modifier.verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                WarningLabel(appName)
+                Text(headline, color = AlertRed, style = MaterialTheme.typography.headlineLarge)
+                Text(remember(text, styles) { StyledBody(text, styles).annotated() }, color = warningBody, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+        val choices: @Composable (Modifier) -> Unit = { modifier ->
+            Column(modifier.padding(horizontal = 16.dp)) {
+                Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).selectableGroup(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Why are you opening this app?", Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.titleMedium, color = Color.White)
+                    answers.forEach { answer ->
+                        val checked = answer.id == selected
+                        val enabled = seconds == 0L
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().selectable(checked, enabled = enabled, role = Role.RadioButton, onClick = { selected = answer.id }),
+                            shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, if (checked) AlertRed else warningLine),
+                            color = if (checked) Color(0xFF351C1C) else Color(0xFF151313),
+                        ) {
+                            Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(checked, null, enabled = enabled, colors = RadioButtonDefaults.colors(selectedColor = AlertRed,
+                                    unselectedColor = Color.LightGray, disabledUnselectedColor = Color.Gray))
+                                Spacer(Modifier.width(12.dp))
+                                Text(answer.label, color = if (enabled) Color.White else Color(0xFFAB9F9E), style = MaterialTheme.typography.bodyLarge)
+                            }
+                        }
                     }
-                    Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onLeave, Modifier.weight(1f)) { Text("Leave this app", color = Color(0xFFBEBEBE)) }
-                        ContinueButton(selected, onContinue, Modifier.weight(1f))
-                    }
-                } else {
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 28.dp, bottom = 16.dp)) {
-                        WarningIntro(appName, compact = false)
-                        Spacer(Modifier.height(22.dp))
-                        AnswerChoices(answers, selected, { selected = it }, compact = false)
-                    }
-                    ContinueButton(selected, onContinue, Modifier.fillMaxWidth())
-                    TextButton(onLeave, Modifier.fillMaxWidth().padding(bottom = 8.dp)) { Text("Leave this app", color = Color(0xFFBEBEBE)) }
+                }
+                HorizontalDivider(Modifier.padding(top = 6.dp), color = warningLine)
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onLeave, Modifier.weight(1f)) { Text("Leave this app", color = warningBody) }
+                    WarningButton(if (seconds > 0) "Wait ${seconds}s" else "Continue", Modifier.weight(1f),
+                        enabled = seconds == 0L && selected != null) { selected?.let(onContinue) }
                 }
             }
         }
-    }
-}
-
-@Composable private fun WarningIntro(appName: String, compact: Boolean) {
-    Icon(Icons.Outlined.WarningAmber, "Warning", tint = AlertRed, modifier = Modifier.size(if (compact) 32.dp else 44.dp))
-    Spacer(Modifier.height(if (compact) 12.dp else 18.dp))
-    Text("Pause before you scroll.", style = if (compact) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineLarge, color = AlertRed)
-    Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
-    Text("Excessive scrolling can weaken concentration, fuel compulsive habits, and take time from what matters.", color = Color(0xFFBEBEBE),
-        style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge)
-    Spacer(Modifier.height(if (compact) 14.dp else 22.dp))
-    Surface(color = Color(0xFF202020), shape = RoundedCornerShape(50)) {
-        Text("OPENING  ·  $appName", Modifier.padding(horizontal = 16.dp, vertical = 9.dp), style = MaterialTheme.typography.labelLarge, color = Color.White)
-    }
-}
-
-@Composable private fun AnswerChoices(answers: List<Answer>, selected: String?, choose: (String) -> Unit, compact: Boolean) {
-    Text("Why are you opening this app?", style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge, color = Color.White)
-    Spacer(Modifier.height(if (compact) 10.dp else 14.dp))
-    answers.forEach { answer ->
-        val checked = selected == answer.id
-        Surface(color = if (checked) Color(0xFF321B1B) else Color(0xFF131313),
-            border = BorderStroke(1.dp, if (checked) AlertRed else Color(0xFF303030)), shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth().padding(bottom = if (compact) 6.dp else 9.dp).selectable(checked, role = Role.RadioButton, onClick = { choose(answer.id) })) {
-            Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = if (compact) 8.dp else 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = checked, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = AlertRed, unselectedColor = Color(0xFF8A8A8A)))
-                Spacer(Modifier.width(12.dp))
-                Text(answer.label, style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge, color = Color.White)
-            }
+        if (sideBySide) Row(Modifier.fillMaxSize()) {
+            intro(Modifier.weight(0.52f).fillMaxHeight())
+            VerticalDivider(color = warningLine)
+            choices(Modifier.weight(0.48f).fillMaxHeight())
+        } else Column(Modifier.fillMaxSize()) {
+            intro(Modifier.fillMaxWidth().weight(0.52f))
+            HorizontalDivider(color = warningLine)
+            choices(Modifier.fillMaxWidth().weight(0.48f))
         }
     }
 }
 
-@Composable private fun ContinueButton(selected: String?, onContinue: (String) -> Unit, modifier: Modifier) {
-    Button(onClick = { selected?.let(onContinue) }, enabled = selected != null,
-        shape = RoundedCornerShape(16.dp), modifier = modifier.heightIn(min = 54.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = AlertRed, contentColor = Color.Black, disabledContainerColor = Color(0xFF282828), disabledContentColor = Color(0xFF858585))) {
-        Text("Continue")
+@Composable private fun WarningLabel(appName: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(Icons.Outlined.WarningAmber, null, Modifier.size(28.dp), tint = AlertRed)
+        Text(appName, style = MaterialTheme.typography.labelLarge, color = warningBody)
+    }
+}
+
+@Composable private fun WarningButton(label: String, modifier: Modifier, enabled: Boolean = true, action: () -> Unit) {
+    Button(action, modifier.heightIn(min = 50.dp), enabled = enabled, shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = AlertRed, contentColor = Color.Black,
+            disabledContainerColor = Color(0xFF2D2626), disabledContentColor = Color(0xFFB7A9A8))) { Text(label) }
+}
+
+@Composable fun ReminderScreen(appName: String, message: String, onYes: () -> Unit, onNo: () -> Unit,
+    headline: String = WarningOptions.REMINDER_HEADLINE, styles: String = "") {
+    Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 22.dp)) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically)) {
+            WarningLabel(appName)
+            Text(headline, style = MaterialTheme.typography.headlineLarge, color = AlertRed)
+            Text(remember(message, styles) { StyledBody(message, styles).annotated() }, style = MaterialTheme.typography.titleLarge, color = warningBody)
+        }
+        HorizontalDivider(color = warningLine)
+        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onNo, Modifier.weight(1f).heightIn(min = 50.dp), shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, AlertRed)) { Text("No", color = AlertRed) }
+            WarningButton("Yes", Modifier.weight(1f), action = onYes)
+        }
     }
 }

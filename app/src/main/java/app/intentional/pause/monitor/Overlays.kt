@@ -10,11 +10,14 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import androidx.compose.runtime.Composable
+import app.intentional.pause.ui.ReminderScreen
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.*
 import androidx.savedstate.*
 import app.intentional.pause.data.Answer
+import app.intentional.pause.core.StyledBody
 import app.intentional.pause.ui.IntentTheme
 import app.intentional.pause.ui.WarningScreen
 
@@ -32,19 +35,33 @@ private class OverlayOwner : LifecycleOwner, SavedStateRegistryOwner {
     fun dispose() { registry.currentState = Lifecycle.State.DESTROYED }
 }
 
-class Overlays(private val service: AccessibilityService, private val leave: () -> Unit, private val approve: (String) -> Unit) {
+class Overlays(private val service: AccessibilityService, private val leave: () -> Unit, private val approve: (String) -> Unit, private val resume: () -> Unit) {
     private val windows = service.getSystemService(WindowManager::class.java)
     private var warning: FrameLayout? = null
     private var owner: OverlayOwner? = null
     private var timer: TextView? = null
-    private var warningKey: String? = null
+    private var warningKey: List<Any>? = null
     private var back: OnBackInvokedCallback? = null
     private var backDispatcher: OnBackInvokedDispatcher? = null
     private fun dp(value: Int) = (value * service.resources.displayMetrics.density).toInt()
 
-    fun warning(pkg: String, label: String, answers: List<Answer>) {
+    fun warning(pkg: String, label: String, answers: List<Answer>, headline: String, body: StyledBody, unlockAt: Long) {
+        val key = listOf("initial", pkg, label, answers, headline, body, unlockAt)
+        show(key, "Intent intention prompt") {
+            WarningScreen(label, answers, body.text, unlockAt, { if (warningKey === key) approve(it) }, { if (warningKey === key) leave() }, headline, body.styles)
+        }
+    }
+
+    fun reminder(pkg: String, label: String, headline: String, body: StyledBody, reason: String) {
+        val key = listOf("reminder", pkg, label, headline, body, reason)
+        show(key, "Intent usage reminder") {
+            val message = androidx.compose.runtime.remember(body, label, reason) { body.substitute(label, reason) }
+            ReminderScreen(label, message.text, { if (warningKey === key) resume() }, { if (warningKey === key) leave() }, headline, message.styles)
+        }
+    }
+
+    private fun show(key: List<Any>, title: String, content: @Composable () -> Unit) {
         hideTimer()
-        val key = pkg + answers.toString()
         if (warningKey == key) return
         hideWarning()
         val lifecycleOwner = OverlayOwner()
@@ -63,7 +80,7 @@ class Overlays(private val service: AccessibilityService, private val leave: () 
         root.setBackgroundColor(Color.BLACK)
         root.addView(ComposeView(service).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-            setContent { IntentTheme { WarningScreen(label, answers, approve, leave) } }
+            setContent { IntentTheme { content() } }
         }, FrameLayout.LayoutParams(-1, -1))
         val bounds = windows.currentWindowMetrics.bounds
         val insets = windows.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars())
@@ -74,7 +91,7 @@ class Overlays(private val service: AccessibilityService, private val leave: () 
         params.gravity = Gravity.TOP or Gravity.START
         params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         params.x = insets.left
-        params.title = "Intent intention prompt"
+        params.title = title
         params.setFitInsetsTypes(0)
         windows.addView(root, params)
         warning = root
